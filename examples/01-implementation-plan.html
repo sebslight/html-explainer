@@ -1,0 +1,1301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>Implementation plan — Tenant-scoped rate limiter</title>
+<!-- ============================================================
+     HTML EXPLAINER — canonical head block. Inline this in every page.
+     Paper/notebook system. Light + dark. Full interactive toolkit.
+     ============================================================ -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  /* ---- Tokens (light/paper default) ----------------------------------- */
+  :root {
+    --bg:        #f6f2e9;
+    --bg-rule:   #ece6d5;
+    --paper:     #fbf8ef;
+    --paper-2:   #f1ece0;
+    --ink:       #19170f;
+    --ink-2:     #3d362c;
+    --ink-3:     #8a8170;
+    --rule:      #d6cebb;
+    --rule-soft: #e6dfcc;
+    --blue:      #2f4a87;
+    --red:       #a83a2b;
+    --green:     #4f6f3a;
+    --gold:      #a37a1f;
+    --hi:        rgba(232,200,90,0.45);
+    --redline:   rgba(168,58,43,0.45);
+    --shadow:    0 1px 0 rgba(0,0,0,0.03), 0 12px 22px -22px rgba(60,40,10,0.12);
+    --tape:      rgba(229,209,140,0.72);
+
+    --f-serif:  "Newsreader", ui-serif, Georgia, serif;
+    --f-sans:   "Geist", ui-sans-serif, system-ui, sans-serif;
+    --f-mono:   "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+    --col-main:   760px;
+    --col-margin: 220px;
+    --col-gap:    48px;
+  }
+  :root[data-theme="dark"] {
+    --bg:        #14120d;
+    --bg-rule:   #1d1a12;
+    --paper:     #1f1c14;
+    --paper-2:   #272318;
+    --ink:       #ede4cf;
+    --ink-2:     #c5b99f;
+    --ink-3:     #8c8170;
+    --rule:      #3a3528;
+    --rule-soft: #2a2618;
+    --blue:      #92b0ee;
+    --red:       #e08a78;
+    --green:     #b3d098;
+    --gold:      #e0c177;
+    --hi:        rgba(228,191,75,0.32);
+    --redline:   rgba(224,138,120,0.45);
+    --shadow:    0 1px 0 rgba(0,0,0,0.5), 0 14px 24px -18px rgba(0,0,0,0.7);
+    --tape:      rgba(120,100,55,0.55);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:        #14120d; --bg-rule:#1d1a12; --paper:#1f1c14; --paper-2:#272318;
+      --ink:       #ede4cf; --ink-2:#c5b99f; --ink-3:#8c8170;
+      --rule:      #3a3528; --rule-soft:#2a2618;
+      --blue:#92b0ee; --red:#e08a78; --green:#b3d098; --gold:#e0c177;
+      --hi:rgba(228,191,75,0.32); --redline:rgba(224,138,120,0.45);
+      --shadow:0 1px 0 rgba(0,0,0,0.5), 0 14px 24px -18px rgba(0,0,0,0.7);
+      --tape:rgba(120,100,55,0.55);
+    }
+  }
+
+  /* ---- Reset & base --------------------------------------------------- */
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--f-sans);
+    font-size: 15.5px;
+    line-height: 1.6;
+    background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection { background: var(--hi); color: var(--ink); }
+
+  a {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-style: dashed;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in oklch, var(--ink) 40%, transparent);
+  }
+  a:hover { text-decoration-style: solid; text-decoration-color: var(--blue); color: var(--blue); }
+
+  hr { border: 0; border-top: 1px dashed var(--rule); margin: 2.5rem 0; }
+
+  /* ---- Page grid ------------------------------------------------------ */
+  .paper {
+    max-width: calc(var(--col-main) + var(--col-margin) + var(--col-gap) + 96px);
+    margin: 0 auto;
+    padding: 56px 48px 96px;
+    display: grid;
+    grid-template-columns: minmax(0, var(--col-main)) var(--col-margin);
+    column-gap: var(--col-gap);
+  }
+  .paper > * { grid-column: 1; }
+  .paper > .margin,
+  .paper > .toc,
+  .paper > aside.margin { grid-column: 2; }
+  @media (max-width: 1000px) {
+    .paper { grid-template-columns: 1fr; padding: 32px 22px 80px; }
+    .paper > .margin, .paper > .toc, .paper > aside.margin {
+      grid-column: 1;
+      border-left: 2px solid var(--rule);
+      padding-left: 14px;
+      margin: 0.5rem 0 1rem;
+    }
+  }
+
+  /* ---- Cover ---------------------------------------------------------- */
+  .cover {
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 36px;
+    margin-bottom: 36px;
+    position: relative;
+  }
+  .cover .eyebrow {
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 0 0 18px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .cover .eyebrow::before {
+    content: "";
+    width: 28px; height: 1px;
+    background: var(--ink-3);
+  }
+  .cover h1 {
+    font-family: var(--f-serif);
+    font-weight: 400;
+    font-size: clamp(42px, 6.4vw, 72px);
+    line-height: 1.02;
+    letter-spacing: -0.02em;
+    margin: 0 0 18px;
+    font-variation-settings: "opsz" 72;
+    text-wrap: balance;
+  }
+  .cover h1 em {
+    font-style: italic;
+    font-weight: 400;
+    color: var(--ink-2);
+  }
+  .cover .lede {
+    font-family: var(--f-serif);
+    font-size: 22px;
+    line-height: 1.4;
+    color: var(--ink-2);
+    margin: 0 0 28px;
+    max-width: 42ch;
+    text-wrap: pretty;
+    font-variation-settings: "opsz" 30;
+  }
+  .cover .meta {
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    color: var(--ink-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    align-items: center;
+  }
+  .cover .meta b { color: var(--ink-2); font-weight: 500; }
+  .cover .meta .tag {
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+
+  /* theme toggle */
+  .theme-toggle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: 6px 12px 6px 10px;
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-2);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: background 0.2s;
+  }
+  .theme-toggle:hover { background: var(--paper-2); }
+  .theme-toggle .dot {
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    background: var(--ink);
+    box-shadow: inset 4px -3px 0 var(--paper);
+  }
+
+  /* ---- Headings ------------------------------------------------------- */
+  h2, h3, h4 {
+    font-family: var(--f-serif);
+    font-weight: 500;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  h2 { font-size: 30px; line-height: 1.15; margin: 0 0 14px; font-variation-settings: "opsz" 36; font-weight: 500; }
+  h3 { font-size: 20px; line-height: 1.3; margin: 32px 0 8px; font-variation-settings: "opsz" 24; font-weight: 500; }
+  h4 {
+    font-family: var(--f-sans);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 26px 0 10px;
+  }
+
+  .chapter { scroll-margin-top: 24px; }
+  .chapter-h {
+    display: flex;
+    align-items: baseline;
+    gap: 24px;
+    border-top: 1px solid var(--rule);
+    padding-top: 28px;
+    margin-top: 64px;
+  }
+  .chapter-h h2 { margin: 0; flex: 1; }
+  .chapter-num {
+    font-family: var(--f-serif);
+    font-style: italic;
+    font-size: 44px;
+    line-height: 0.9;
+    color: var(--ink-3);
+    letter-spacing: -0.01em;
+    font-variation-settings: "opsz" 60;
+    align-self: flex-start;
+    margin-top: -6px;
+    min-width: 56px;
+  }
+
+  /* ---- Body text ------------------------------------------------------ */
+  p { margin: 0 0 1.1em; text-wrap: pretty; }
+  .lede { font-family: var(--f-serif); font-size: 21px; line-height: 1.4; color: var(--ink-2); font-variation-settings: "opsz" 28; }
+
+  mark {
+    background: linear-gradient(180deg, transparent 12%, var(--hi) 12%, var(--hi) 88%, transparent 88%);
+    color: inherit;
+    padding: 0 2px;
+  }
+  .redline {
+    background: linear-gradient(180deg, transparent 88%, var(--redline) 88%, var(--redline) 96%, transparent 96%);
+  }
+  dfn {
+    font-style: normal;
+    border-bottom: 1px dotted var(--ink-3);
+    cursor: help;
+  }
+
+  blockquote.pull {
+    border: 0;
+    margin: 32px -8px;
+    padding: 0 0 0 24px;
+    border-left: 2px solid var(--red);
+    font-family: var(--f-serif);
+    font-style: italic;
+    font-size: 24px;
+    line-height: 1.35;
+    color: var(--ink-2);
+    font-variation-settings: "opsz" 30;
+  }
+  blockquote.pull cite {
+    display: block;
+    font-style: normal;
+    font-size: 12px;
+    font-family: var(--f-sans);
+    color: var(--ink-3);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin-top: 10px;
+  }
+
+  ul, ol { padding-left: 1.4em; margin: 0 0 1.1em; }
+  li { margin-bottom: 0.3em; }
+  li::marker { color: var(--ink-3); }
+
+  /* ---- Margin column -------------------------------------------------- */
+  .margin, aside.margin {
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--ink-3);
+    align-self: start;
+    position: relative;
+  }
+  .margin > * { margin: 0 0 0.7em; }
+  .margin b, .margin strong { color: var(--ink-2); font-weight: 500; }
+  .margin a { color: var(--ink-2); }
+  .margin-label {
+    font-family: var(--f-sans);
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 4px;
+    display: block;
+  }
+  .margin .ref {
+    border-top: 1px solid var(--rule);
+    padding-top: 6px;
+    font-family: var(--f-mono);
+    font-size: 11px;
+  }
+
+  /* ---- TOC ------------------------------------------------------------ */
+  .toc {
+    position: sticky;
+    top: 24px;
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    align-self: start;
+  }
+  .toc .toc-label {
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .toc ol { list-style: none; padding: 0; margin: 0; }
+  .toc ol li { display: flex; gap: 8px; margin: 3px 0; }
+  .toc ol li .n { color: var(--ink-3); font-family: var(--f-mono); font-size: 11px; min-width: 18px; padding-top: 1px; }
+  .toc ol li a { color: var(--ink-2); text-decoration: none; line-height: 1.35; }
+  .toc ol li a:hover { color: var(--blue); }
+  .toc ol li.active a { color: var(--ink); font-weight: 500; }
+
+  /* ---- Callouts ------------------------------------------------------- */
+  .note {
+    margin: 22px 0;
+    padding: 14px 18px 14px 20px;
+    border: 1px solid var(--rule);
+    border-left-width: 3px;
+    background: var(--paper);
+    border-radius: 2px;
+    font-size: 16px;
+    line-height: 1.55;
+    color: var(--ink-2);
+    position: relative;
+  }
+  .note > :first-child { margin-top: 0; }
+  .note > :last-child { margin-bottom: 0; }
+  .note .note-label {
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    font-weight: 600;
+    margin-right: 8px;
+  }
+  .note--tip   { border-left-color: var(--green); }
+  .note--tip   .note-label { color: var(--green); }
+  .note--warn  { border-left-color: var(--red); }
+  .note--warn  .note-label { color: var(--red); }
+  .note--info  { border-left-color: var(--blue); }
+  .note--info  .note-label { color: var(--blue); }
+  .note--quiet { border-left-color: var(--ink-3); }
+  .note--quiet .note-label { color: var(--ink-3); }
+
+  /* ---- Code ----------------------------------------------------------- */
+  code, kbd, samp {
+    font-family: var(--f-mono);
+    font-size: 0.88em;
+  }
+  p code, li code, td code {
+    background: var(--paper-2);
+    border: 1px solid var(--rule-soft);
+    border-radius: 3px;
+    padding: 0.5px 5px;
+    font-size: 0.84em;
+  }
+  pre {
+    font-family: var(--f-mono);
+    font-size: 13.5px;
+    line-height: 1.55;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 14px 18px;
+    margin: 22px 0;
+    overflow-x: auto;
+    position: relative;
+    box-shadow: var(--shadow);
+  }
+  pre code { display: block; }
+  pre .copy {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  pre:hover .copy { opacity: 1; }
+
+  /* diff */
+  pre.diff { padding: 0; }
+  pre.diff .file {
+    background: var(--paper-2);
+    border-bottom: 1px solid var(--rule);
+    padding: 8px 14px;
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-2);
+    display: flex;
+    justify-content: space-between;
+  }
+  pre.diff .file .meta { color: var(--ink-3); font-family: var(--f-mono); font-size: 11px; }
+  pre.diff .body { padding: 8px 0; }
+  pre.diff .row { display: grid; grid-template-columns: 36px 36px 1fr; column-gap: 0; }
+  pre.diff .row .ln { text-align: right; padding: 0 10px; color: var(--ink-3); font-size: 11.5px; user-select: none; }
+  pre.diff .row .src { padding: 0 14px 0 6px; white-space: pre; }
+  pre.diff .row.add { background: color-mix(in oklch, var(--green) 14%, var(--paper)); }
+  pre.diff .row.add .src::before { content: "+ "; color: var(--green); }
+  pre.diff .row.del { background: color-mix(in oklch, var(--red) 14%, var(--paper)); }
+  pre.diff .row.del .src::before { content: "− "; color: var(--red); }
+  pre.diff .row.ctx .src::before { content: "  "; }
+  pre.diff .row.hunk { background: var(--paper-2); color: var(--ink-3); padding: 4px 0; font-size: 11.5px; }
+  pre.diff .row.hunk .src::before { content: ""; }
+
+  /* annotated code */
+  .code-annotated {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 200px;
+    gap: 18px;
+    margin: 22px 0;
+    align-items: start;
+  }
+  .code-annotated pre { margin: 0; }
+  .code-annotated .margin-notes {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-3);
+    line-height: 1.45;
+  }
+  .code-annotated .margin-notes li {
+    border-left: 2px solid var(--rule);
+    padding: 4px 0 4px 10px;
+    margin: 0 0 8px;
+    position: relative;
+  }
+  .code-annotated .margin-notes li b {
+    display: block;
+    color: var(--blue);
+    font-family: var(--f-mono);
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+  @media (max-width: 720px) {
+    .code-annotated { grid-template-columns: 1fr; }
+  }
+
+  /* ---- Tables --------------------------------------------------------- */
+  table.grid, table.risk {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 22px 0;
+    font-family: var(--f-sans);
+    font-size: 13.5px;
+  }
+  table.grid th, table.grid td,
+  table.risk th, table.risk td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  table.grid th, table.risk th {
+    font-weight: 600;
+    color: var(--ink-3);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--ink-3);
+  }
+  table.grid tbody tr:nth-child(even) { background: color-mix(in oklch, var(--paper) 50%, transparent); }
+  table.risk td .sev {
+    display: inline-block;
+    font-family: var(--f-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 2px 8px;
+    border-radius: 2px;
+    border: 1px solid currentColor;
+  }
+  table.risk td[data-sev="high"] .sev { color: var(--red); background: color-mix(in oklch, var(--red) 15%, transparent); }
+  table.risk td[data-sev="med"]  .sev { color: var(--gold); background: color-mix(in oklch, var(--gold) 15%, transparent); }
+  table.risk td[data-sev="low"]  .sev { color: var(--green); background: color-mix(in oklch, var(--green) 15%, transparent); }
+
+  /* ---- Lists: steps, timeline, glossary ------------------------------- */
+  ol.steps { list-style: none; padding: 0; counter-reset: stp; }
+  ol.steps > li {
+    counter-increment: stp;
+    display: grid;
+    grid-template-columns: 56px 1fr;
+    column-gap: 14px;
+    padding: 14px 0;
+    border-top: 1px solid var(--rule-soft);
+  }
+  ol.steps > li:first-child { border-top: 0; }
+  ol.steps > li > * { grid-column: 2; }
+  ol.steps > li::before {
+    content: counter(stp, decimal-leading-zero);
+    grid-column: 1;
+    grid-row: 1;
+    font-family: var(--f-serif);
+    font-style: italic;
+    font-size: 32px;
+    color: var(--ink-3);
+    line-height: 1.1;
+    font-variation-settings: "opsz" 40;
+  }
+  ol.steps > li h4 { margin: 2px 0 4px; color: var(--ink); font-family: var(--f-serif); font-style: normal; font-size: 17px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  ol.steps > li p { font-size: 15.5px; color: var(--ink-2); margin-bottom: 0; }
+
+  ol.timeline { list-style: none; padding: 0; margin: 22px 0; position: relative; }
+  ol.timeline::before {
+    content: "";
+    position: absolute;
+    left: 7px; top: 6px; bottom: 6px;
+    width: 1px;
+    background: var(--rule);
+  }
+  ol.timeline > li {
+    padding: 8px 0 14px 28px;
+    position: relative;
+    margin: 0;
+  }
+  ol.timeline > li::before {
+    content: "";
+    position: absolute;
+    left: 2px; top: 14px;
+    width: 11px; height: 11px;
+    border-radius: 50%;
+    background: var(--paper);
+    border: 2px solid var(--blue);
+  }
+  ol.timeline > li.done::before { background: var(--blue); }
+  ol.timeline > li.warn::before { border-color: var(--red); background: var(--red); }
+  ol.timeline > li .when {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    display: block;
+    margin-bottom: 2px;
+  }
+  ol.timeline > li h4 {
+    margin: 0 0 4px;
+    font-family: var(--f-serif);
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--ink);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  ol.timeline > li p { margin: 0; font-size: 15px; color: var(--ink-2); }
+
+  dl.glossary {
+    display: grid;
+    grid-template-columns: minmax(140px, 30%) 1fr;
+    gap: 6px 24px;
+    margin: 22px 0;
+    border-top: 1px solid var(--rule-soft);
+  }
+  dl.glossary dt {
+    border-bottom: 1px solid var(--rule-soft);
+    padding: 10px 0;
+    font-family: var(--f-serif);
+    font-style: italic;
+    color: var(--ink);
+    font-variation-settings: "opsz" 24;
+  }
+  dl.glossary dd {
+    border-bottom: 1px solid var(--rule-soft);
+    padding: 10px 0;
+    margin: 0;
+    font-size: 15.5px;
+    color: var(--ink-2);
+  }
+
+  /* ---- Options grid --------------------------------------------------- */
+  .options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 18px;
+    margin: 22px 0;
+  }
+  .option {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .option > header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 8px;
+    gap: 10px;
+  }
+  .option > header h3 {
+    margin: 0;
+    font-size: 19px;
+    font-family: var(--f-serif);
+  }
+  .option .verdict {
+    font-family: var(--f-sans);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+  .option[data-verdict="pick"]  .verdict { color: var(--green); }
+  .option[data-verdict="maybe"] .verdict { color: var(--gold); }
+  .option[data-verdict="pass"]  .verdict { color: var(--red); opacity: 0.85; }
+  .option p { font-size: 15px; color: var(--ink-2); }
+  .option > .body { flex: 1; }
+  .tradeoffs {
+    border-top: 1px dashed var(--rule);
+    padding-top: 12px;
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .tradeoffs h5 {
+    font-family: var(--f-sans);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 600;
+    margin: 0 0 6px;
+  }
+  .tradeoffs ul { list-style: none; padding: 0; margin: 0; }
+  .tradeoffs li { margin-bottom: 4px; padding-left: 14px; position: relative; line-height: 1.4; }
+  .tradeoffs .pros li::before { content: "+"; color: var(--green); position: absolute; left: 0; font-weight: 600; }
+  .tradeoffs .cons li::before { content: "−"; color: var(--red); position: absolute; left: 0; font-weight: 600; }
+
+  /* ---- Tabs ----------------------------------------------------------- */
+  .tabs { margin: 22px 0; }
+  .tabs > nav {
+    display: flex;
+    gap: 0;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .tabs > nav button {
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--ink-3);
+    font-family: var(--f-sans);
+    font-size: 13px;
+    padding: 9px 14px;
+    margin-bottom: -1px;
+    cursor: pointer;
+    letter-spacing: 0.02em;
+  }
+  .tabs > nav button:hover { color: var(--ink-2); }
+  .tabs > nav button.active {
+    color: var(--ink);
+    border-bottom-color: var(--ink);
+  }
+  .tabs > section { display: none; }
+  .tabs > section.active { display: block; }
+
+  /* ---- Details / drilldown ------------------------------------------- */
+  details.drilldown {
+    border-top: 1px solid var(--rule-soft);
+    padding: 10px 0;
+  }
+  details.drilldown:last-of-type { border-bottom: 1px solid var(--rule-soft); }
+  details.drilldown > summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-family: var(--f-serif);
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  details.drilldown > summary::-webkit-details-marker { display: none; }
+  details.drilldown > summary::before {
+    content: "+";
+    font-family: var(--f-mono);
+    color: var(--ink-3);
+    font-size: 14px;
+    width: 14px;
+  }
+  details.drilldown[open] > summary::before { content: "−"; }
+  details.drilldown > :not(summary) { margin-top: 10px; padding-left: 24px; }
+
+  /* ---- Stickers / tape ------------------------------------------------ */
+  .sticker {
+    display: inline-block;
+    font-family: var(--f-sans);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--red);
+    border: 2px solid var(--red);
+    border-radius: 4px;
+    padding: 3px 9px;
+    transform: rotate(-3deg);
+    opacity: 0.85;
+  }
+  .tape {
+    display: inline-block;
+    width: 70px; height: 18px;
+    background: var(--tape);
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.04) inset;
+    transform: rotate(-4deg);
+  }
+
+  /* ---- Tweaker (interactive sliders) --------------------------------- */
+  .tweaker {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 18px 20px;
+    margin: 22px 0;
+    box-shadow: var(--shadow);
+  }
+  .tweaker > h4 {
+    margin: 0 0 12px;
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 600;
+  }
+  .tweak-row {
+    display: grid;
+    grid-template-columns: 110px 1fr 60px;
+    gap: 14px;
+    align-items: center;
+    padding: 6px 0;
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .tweak-row label { color: var(--ink-2); }
+  .tweak-row .val { font-family: var(--f-mono); font-size: 12px; color: var(--blue); text-align: right; }
+  .tweak-row input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    background: transparent;
+    height: 18px;
+  }
+  .tweak-row input[type="range"]::-webkit-slider-runnable-track {
+    height: 2px;
+    background: var(--rule);
+    border-radius: 2px;
+  }
+  .tweak-row input[type="range"]::-moz-range-track {
+    height: 2px;
+    background: var(--rule);
+    border-radius: 2px;
+  }
+  .tweak-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 2px solid var(--paper);
+    box-shadow: 0 0 0 1px var(--ink);
+    margin-top: -7px;
+    cursor: pointer;
+  }
+  .tweak-row input[type="range"]::-moz-range-thumb {
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 2px solid var(--paper);
+    box-shadow: 0 0 0 1px var(--ink);
+    cursor: pointer;
+  }
+
+  /* ---- Diagram (SVG hand-feel) ---------------------------------------- */
+  figure.diagram, figure.figure {
+    margin: 28px 0;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 22px;
+    box-shadow: var(--shadow);
+  }
+  figure.diagram svg, figure.figure img, figure.figure svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  figure.figure img { border: 1px solid var(--rule); }
+  figure figcaption {
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 10px;
+    text-align: center;
+    font-style: normal;
+  }
+  svg.hand { color: var(--ink); }
+  svg.hand text { font-family: var(--f-serif); fill: var(--ink); }
+  svg.hand .box {
+    fill: var(--paper-2);
+    stroke: var(--ink);
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+  }
+  svg.hand .box.accent { fill: color-mix(in oklch, var(--blue) 18%, var(--paper-2)); stroke: var(--blue); }
+  svg.hand .box.warn   { fill: color-mix(in oklch, var(--red) 18%, var(--paper-2)); stroke: var(--red); }
+  svg.hand .arrow {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  svg.hand .arrow.dashed { stroke-dasharray: 5 4; }
+  svg.hand .label { font-size: 13px; font-family: var(--f-sans); fill: var(--ink-2); }
+  svg.hand .label-sm { font-size: 11px; font-family: var(--f-mono); fill: var(--ink-3); }
+
+  /* ---- Buttons -------------------------------------------------------- */
+  button.btn, .copy {
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  button.btn:hover, .copy:hover { background: var(--paper-2); color: var(--ink); border-color: var(--ink-3); }
+  button.btn.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  button.btn.primary:hover { background: var(--ink-2); color: var(--paper); }
+  .copy.copied { color: var(--green); border-color: var(--green); }
+
+  /* ---- Colophon ------------------------------------------------------- */
+  footer.colophon {
+    margin-top: 80px;
+    padding-top: 24px;
+    border-top: 1px solid var(--rule);
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-3);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  footer.colophon .pen { font-family: var(--f-serif); font-style: italic; color: var(--ink-2); }
+
+  /* ---- Misc ----------------------------------------------------------- */
+  .kbd {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    border: 1px solid var(--rule);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    padding: 1px 6px;
+    background: var(--paper);
+    color: var(--ink-2);
+  }
+
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 18px;
+    margin: 22px 0;
+  }
+  .stat {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 14px 16px;
+    box-shadow: var(--shadow);
+  }
+  .stat .n {
+    font-family: var(--f-serif);
+    font-size: 36px;
+    line-height: 1;
+    font-variation-settings: "opsz" 48;
+    color: var(--ink);
+    font-feature-settings: "lnum";
+    font-variant-numeric: lining-nums;
+  }
+  .stat .n .unit { font-size: 16px; color: var(--ink-3); margin-left: 2px; }
+  .stat .lbl {
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-top: 6px;
+  }
+  .stat .delta { font-family: var(--f-mono); font-size: 11px; margin-left: 6px; }
+  .stat .delta.up { color: var(--green); }
+  .stat .delta.down { color: var(--red); }
+</style>
+<script>
+(() => {
+  // ---- Theme ----------------------------------------------------------
+  const root = document.documentElement;
+  const stored = localStorage.getItem("explainer-theme");
+  if (stored) root.setAttribute("data-theme", stored);
+  window.toggleTheme = () => {
+    const cur = root.getAttribute("data-theme")
+      || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const next = cur === "dark" ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    localStorage.setItem("explainer-theme", next);
+    const lbl = document.querySelector(".theme-toggle .lbl");
+    if (lbl) lbl.textContent = next === "dark" ? "Light" : "Dark";
+  };
+
+  document.addEventListener("DOMContentLoaded", () => {
+    // Theme toggle label init
+    const lbl = document.querySelector(".theme-toggle .lbl");
+    if (lbl) {
+      const cur = root.getAttribute("data-theme")
+        || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      lbl.textContent = cur === "dark" ? "Light" : "Dark";
+    }
+
+    // ---- Copy buttons -------------------------------------------------
+    document.querySelectorAll("pre:not(.diff)").forEach(pre => {
+      if (pre.querySelector(".copy")) return;
+      const btn = document.createElement("button");
+      btn.className = "copy";
+      btn.textContent = "Copy";
+      btn.addEventListener("click", () => {
+        navigator.clipboard.writeText(pre.querySelector("code")?.innerText || pre.innerText);
+        btn.textContent = "Copied";
+        btn.classList.add("copied");
+        setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("copied"); }, 1200);
+      });
+      pre.appendChild(btn);
+    });
+
+    document.querySelectorAll(".copy[data-target]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const tgt = document.querySelector(btn.dataset.target);
+        if (!tgt) return;
+        navigator.clipboard.writeText(tgt.innerText);
+        const t = btn.textContent;
+        btn.textContent = "Copied";
+        btn.classList.add("copied");
+        setTimeout(() => { btn.textContent = t; btn.classList.remove("copied"); }, 1200);
+      });
+    });
+
+    // ---- Tabs ---------------------------------------------------------
+    document.querySelectorAll(".tabs").forEach(tabs => {
+      const nav = tabs.querySelector("nav");
+      const panels = [...tabs.querySelectorAll(":scope > section")];
+      if (!nav) {
+        const newNav = document.createElement("nav");
+        panels.forEach((p, i) => {
+          const b = document.createElement("button");
+          b.textContent = p.dataset.title || `Tab ${i + 1}`;
+          b.addEventListener("click", () => activate(i));
+          newNav.appendChild(b);
+        });
+        tabs.prepend(newNav);
+      } else {
+        [...nav.querySelectorAll("button")].forEach((b, i) => {
+          b.addEventListener("click", () => activate(i));
+        });
+      }
+      const activate = (idx) => {
+        [...tabs.querySelector("nav").children].forEach((b, i) => b.classList.toggle("active", i === idx));
+        panels.forEach((p, i) => p.classList.toggle("active", i === idx));
+      };
+      activate(0);
+    });
+
+    // ---- Tweakers -----------------------------------------------------
+    document.querySelectorAll(".tweaker").forEach(tw => {
+      const target = tw.dataset.target ? document.querySelector(tw.dataset.target) : tw;
+      tw.querySelectorAll('input[type="range"]').forEach(input => {
+        const row = input.closest(".tweak-row");
+        const val = row?.querySelector(".val");
+        const cssVar = input.dataset.var;
+        const unit = input.dataset.unit || "";
+        const update = () => {
+          if (val) val.textContent = input.value + unit;
+          if (cssVar && target) target.style.setProperty(cssVar, input.value + unit);
+          tw.dispatchEvent(new CustomEvent("tweak", { detail: { name: input.name, value: input.value }, bubbles: true }));
+        };
+        input.addEventListener("input", update);
+        update();
+      });
+    });
+
+    // ---- TOC scrollspy ------------------------------------------------
+    const toc = document.querySelector(".toc");
+    if (toc) {
+      const links = [...toc.querySelectorAll("a[href^='#']")];
+      const sections = links.map(a => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+      const onScroll = () => {
+        const y = window.scrollY + 80;
+        let active = 0;
+        sections.forEach((s, i) => { if (s.offsetTop <= y) active = i; });
+        toc.querySelectorAll("li").forEach((li, i) => li.classList.toggle("active", i === active));
+      };
+      window.addEventListener("scroll", onScroll, { passive: true });
+      onScroll();
+    }
+
+    // ---- Copy-as-prompt ----------------------------------------------
+    const copyPromptBtn = document.querySelector("[data-copy-as-prompt]");
+    if (copyPromptBtn) {
+      copyPromptBtn.addEventListener("click", () => {
+        const title = document.querySelector(".cover h1")?.innerText || document.title;
+        const lede = document.querySelector(".cover .lede")?.innerText || "";
+        const body = [...document.querySelectorAll(".chapter")].map(ch => {
+          const h = ch.querySelector("h2")?.innerText || "";
+          const text = ch.innerText.replace(/^\s*\d+\s*/, "").replace(/\n{3,}/g, "\n\n");
+          return `## ${h}\n\n${text}`;
+        }).join("\n\n---\n\n");
+        const prompt = `Continue working from this explainer.\n\n# ${title}\n\n${lede}\n\n${body}`;
+        navigator.clipboard.writeText(prompt);
+        const t = copyPromptBtn.textContent;
+        copyPromptBtn.textContent = "Copied as prompt";
+        setTimeout(() => copyPromptBtn.textContent = t, 1400);
+      });
+    }
+  });
+})();
+</script>
+
+</head>
+<body>
+<article class="paper">
+
+<header class="cover">
+  <button class="theme-toggle" onclick="toggleTheme()"><span class="dot"></span><span class="lbl">Dark</span></button>
+  <p class="eyebrow">Implementation plan · Platform</p>
+  <h1>Tenant-scoped <em>rate limiter</em>, shipped behind a flag.</h1>
+  <p class="lede">Replace the per-process limiter with a fleet-wide one. Six weeks, three milestones, two reversible decisions, one risk we cannot mitigate.</p>
+  <p class="meta">
+    <span><b>Author</b> R. Avalos</span>
+    <span><b>Reviewers</b> M. Kim, T. Okafor</span>
+    <span>2026·05·11</span>
+    <span class="tag">draft v3</span>
+    <span class="tag">platform</span>
+  </p>
+</header>
+
+<nav class="toc">
+  <div class="toc-label">Plan</div>
+  <ol>
+    <li><span class="n">01</span><a href="#why">Why now</a></li>
+    <li><span class="n">02</span><a href="#shape">The shape</a></li>
+    <li><span class="n">03</span><a href="#milestones">Milestones</a></li>
+    <li><span class="n">04</span><a href="#arch">Architecture</a></li>
+    <li><span class="n">05</span><a href="#rollout">Rollout</a></li>
+    <li><span class="n">06</span><a href="#risks">Risks</a></li>
+    <li><span class="n">07</span><a href="#open">Open questions</a></li>
+  </ol>
+</nav>
+
+<section class="chapter" id="why">
+  <header class="chapter-h"><span class="chapter-num">01</span><h2>Why now</h2></header>
+  <p class="lede">The in-process limiter has done us proud for three years. Two things changed in the last quarter: the noisy-tenant problem became the noisy-tenant <em>incident</em>, and the auth gateway grew a fleet that the limiter no longer covers.</p>
+
+  <div class="stat-row">
+    <div class="stat"><div class="n">4</div><div class="lbl">P1s caused by burst tenants</div></div>
+    <div class="stat"><div class="n">38<span class="unit">%</span></div><div class="lbl">Of latency budget eaten by retries</div></div>
+    <div class="stat"><div class="n">11</div><div class="lbl">Services without the limiter</div></div>
+    <div class="stat"><div class="n">6<span class="unit">w</span></div><div class="lbl">Estimated effort</div></div>
+  </div>
+
+  <aside class="margin">
+    <span class="margin-label">Receipts</span>
+    The four P1s are <a href="#">INC-2104</a>, <a href="#">INC-2188</a>, <a href="#">INC-2202</a> and <a href="#">INC-2236</a>. All four trace to a single tenant exhausting a worker pool the in-process limiter could not see across.
+  </aside>
+
+  <p>The plan is to replace the in-process limiter with a shared, tenant-aware one — without taking the platform down to do it, and without committing to a system we'd struggle to back out of.</p>
+</section>
+
+<section class="chapter" id="shape">
+  <header class="chapter-h"><span class="chapter-num">02</span><h2>The shape</h2></header>
+  <p>Token bucket per <code>(tenant, route)</code>, stored in Redis, with an in-process L1 cache that absorbs the read load. Defaults to <mark>fail-open</mark>: if Redis is unreachable, requests pass and a counter pages.</p>
+
+  <h3>What changes</h3>
+  <ul>
+    <li>Every ingress service mounts the same middleware. One package, one config schema.</li>
+    <li>Limits are configured per tenant, not per service. Operators stop guessing.</li>
+    <li>The 429 response carries a <code>Retry-After</code> hint computed from the bucket's reset time, so clients can back off correctly.</li>
+  </ul>
+
+  <h3>What stays</h3>
+  <ul>
+    <li>The existing process-level guards stay as a belt-and-braces second layer for the first quarter post-rollout.</li>
+    <li>The audit log shape is unchanged. Dashboards that watch 429s continue to work.</li>
+  </ul>
+</section>
+
+<section class="chapter" id="milestones">
+  <header class="chapter-h"><span class="chapter-num">03</span><h2>Milestones</h2></header>
+
+  <ol class="timeline">
+    <li class="done"><span class="when">W1 · Mar 04 – 10</span><h4>Library landed</h4><p>Token-bucket implementation, schema for tenant overrides, in-process L1 cache. Unit tests cover the math; load tests pin p99 at 0.4 ms.</p></li>
+    <li class="done"><span class="when">W2 · Mar 11 – 17</span><h4>Adapter for the gateway</h4><p>Drop-in middleware for the auth gateway only. Shadow mode: counts but does not block. Dashboards on the wiki.</p></li>
+    <li><span class="when">W3 · Mar 18 – 24</span><h4>Block at 1% of traffic</h4><p>Flip the flag for a 1% sample. Compare 429 rate against shadow predictions. Hold for 48 hours; abort if delta &gt; 5%.</p></li>
+    <li><span class="when">W4 · Mar 25 – 31</span><h4>Block at 100% of gateway</h4><p>If 1% is healthy, ramp to 100% of gateway traffic. Old in-process limiter stays mounted as the second layer.</p></li>
+    <li><span class="when">W5 · Apr 01 – 07</span><h4>Cover the 11 other services</h4><p>Roll the middleware to the rest of the ingress fleet, one service per day, in dependency order.</p></li>
+    <li class="warn"><span class="when">W6 · Apr 08 – 14</span><h4>Decide on the L2 cache</h4><p>Open question — see below. The decision is reversible until end of Q2.</p></li>
+  </ol>
+</section>
+
+<section class="chapter" id="arch">
+  <header class="chapter-h"><span class="chapter-num">04</span><h2>Architecture</h2></header>
+  <p>One picture is worth the eleven services I'm not going to enumerate.</p>
+
+  <figure class="diagram">
+    <svg class="hand" viewBox="0 0 720 320" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L9,5 L0,10 z" fill="currentColor"/>
+        </marker>
+      </defs>
+
+      <rect class="box" x="20" y="130" width="120" height="60" rx="3"/>
+      <text x="80" y="166" text-anchor="middle">Client</text>
+
+      <rect class="box accent" x="200" y="130" width="160" height="60" rx="3"/>
+      <text x="280" y="160" text-anchor="middle">Gateway</text>
+      <text x="280" y="178" text-anchor="middle" class="label-sm">+ middleware</text>
+
+      <rect class="box" x="200" y="40" width="160" height="60" rx="3"/>
+      <text x="280" y="68" text-anchor="middle">L1 cache</text>
+      <text x="280" y="86" text-anchor="middle" class="label-sm">in-process · 50ms TTL</text>
+
+      <rect class="box accent" x="200" y="230" width="160" height="60" rx="3"/>
+      <text x="280" y="258" text-anchor="middle">Redis</text>
+      <text x="280" y="276" text-anchor="middle" class="label-sm">cluster · 3 nodes</text>
+
+      <rect class="box" x="450" y="60" width="170" height="60" rx="3"/>
+      <text x="535" y="96" text-anchor="middle">Service A</text>
+
+      <rect class="box" x="450" y="140" width="170" height="60" rx="3"/>
+      <text x="535" y="176" text-anchor="middle">Service B</text>
+
+      <rect class="box" x="450" y="220" width="170" height="60" rx="3"/>
+      <text x="535" y="256" text-anchor="middle">…9 more</text>
+
+      <path class="arrow" d="M140 160 L198 160" marker-end="url(#ah)"/>
+      <path class="arrow dashed" d="M280 130 L280 102" marker-end="url(#ah)"/>
+      <path class="arrow dashed" d="M280 190 L280 228" marker-end="url(#ah)"/>
+      <path class="arrow" d="M360 160 L448 90" marker-end="url(#ah)"/>
+      <path class="arrow" d="M360 160 L448 170" marker-end="url(#ah)"/>
+      <path class="arrow" d="M360 160 L448 250" marker-end="url(#ah)"/>
+
+      <text x="155" y="150" class="label-sm">request</text>
+      <text x="295" y="120" class="label-sm">read</text>
+      <text x="295" y="218" class="label-sm">refill</text>
+    </svg>
+    <figcaption>The L1 cache absorbs 95% of reads; Redis is only consulted when the bucket near-empties.</figcaption>
+  </figure>
+
+  <h3>The hot path</h3>
+  <div class="code-annotated">
+    <pre><code>async function check(tenant, route, ctx) {
+  const key = `${tenant}:${route}`;
+  const local = l1.get(key);                       // ① L1 hit ~95% of the time
+  if (local && local.tokens > 0) {
+    local.tokens -= 1;
+    return { ok: true };
+  }
+
+  try {
+    const r = await redis.eval(REFILL, key);       // ② Atomic refill + decrement
+    l1.set(key, { tokens: r.tokens, exp: r.exp });
+    return { ok: r.tokens >= 0 };
+  } catch (e) {
+    failOpenCounter.inc();                         // ③ Page if this trips ≥ 0.5%
+    return { ok: true };
+  }
+}</code></pre>
+    <ul class="margin-notes">
+      <li><b>①</b> The L1 is a Map with 50 ms TTL. Stale tokens may admit a small overshoot — acceptable for our SLOs.</li>
+      <li><b>②</b> The Lua script is atomic so two nodes refilling simultaneously can't double-credit.</li>
+      <li><b>③</b> Fail-open is the only reasonable default. The counter is the cost we pay for that choice.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="chapter" id="rollout">
+  <header class="chapter-h"><span class="chapter-num">05</span><h2>Rollout</h2></header>
+
+  <aside class="note note--info"><span class="note-label">Plan</span> Three flags. <code>limiter.shadow</code> (count, don't block), <code>limiter.enforce</code> (block), and <code>limiter.bypass</code> (panic switch — short-circuit the middleware entirely). They're orthogonal; any combination is valid.</aside>
+
+  <ol class="steps">
+    <li><h4>Shadow mode for 72 hours</h4><p>Compare predicted 429 rate against actual rejections from the old limiter. Difference &gt; 5% blocks the next step.</p></li>
+    <li><h4>1% enforcement, 48 hours</h4><p>Cohort selected by stable hash of <code>tenant_id</code>. Monitor p99 latency, fail-open counter, and error rate of downstream services.</p></li>
+    <li><h4>Ramp to 100% on the gateway</h4><p>10% → 25% → 50% → 100% with a 6-hour soak at each step.</p></li>
+    <li><h4>Spread to the other 11 services</h4><p>One per day. Each service owner is on-call during their ramp.</p></li>
+  </ol>
+
+  <aside class="note note--warn"><span class="note-label">Panic switch</span> <code>limiter.bypass=true</code> short-circuits the middleware in the request path. We hold the lever; on-call holds the lever. If a P1 traces here, flip it and write the postmortem from a calm room.</aside>
+</section>
+
+<section class="chapter" id="risks">
+  <header class="chapter-h"><span class="chapter-num">06</span><h2>Risks</h2></header>
+
+  <table class="risk">
+    <thead><tr><th>Risk</th><th style="width:90px">Severity</th><th>Mitigation</th></tr></thead>
+    <tbody>
+      <tr><td>Redis cluster outage takes out limiter coordination</td><td data-sev="high"><span class="sev">High</span></td><td>Fail-open, paged at 0.5% of traffic admitted via fail-open.</td></tr>
+      <tr><td>L1 staleness admits a brief overshoot per node</td><td data-sev="low"><span class="sev">Low</span></td><td>50 ms TTL. Worst-case overshoot is bounded by <code>fleet_size × rps × 0.05</code>. Documented.</td></tr>
+      <tr><td>Tenant override DB row gets a stale read on rollout</td><td data-sev="med"><span class="sev">Med</span></td><td>Read-through cache invalidated on write. Acceptance test verifies invalidation latency &lt; 500 ms.</td></tr>
+      <tr><td>Adoption stalls — services delay mounting the middleware</td><td data-sev="med"><span class="sev">Med</span></td><td>Lint rule fails CI if an HTTP server is started without the middleware. Service owners notified W3.</td></tr>
+      <tr><td>Cross-region latency for tenants pinned to us-east-2</td><td data-sev="high"><span class="sev">High</span></td><td><b>Cannot fully mitigate.</b> See open question on regional sharding.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="chapter" id="open">
+  <header class="chapter-h"><span class="chapter-num">07</span><h2>Open questions</h2></header>
+
+  <details class="drilldown" open><summary>Do we shard Redis per region, or accept the cross-region read?</summary>
+    <p>Pinning each tenant to a regional Redis cluster gives sub-ms reads but forces a tenant's traffic to be region-coherent. Reads across the WAN cost ~40 ms and break our latency SLO for two pinned customers. Decision blocks rollout to APAC.</p>
+    <p><b>Recommendation:</b> ship US single-region first; defer the sharding decision to W6.</p>
+  </details>
+  <details class="drilldown"><summary>Should per-tenant overrides go through a service or live in the gateway config?</summary>
+    <p>A dedicated overrides service is cleaner but adds a dependency on the request path. The gateway config is operationally simpler but harder to change without a deploy. We've been going back and forth. Tentatively: gateway config until a real customer needs the runtime knob.</p>
+  </details>
+  <details class="drilldown"><summary>What happens to the in-process limiter long-term?</summary>
+    <p>It stays as a second layer for one quarter, then we delete it. Owner: gateway team.</p>
+  </details>
+</section>
+
+<footer class="colophon">
+  <span><span class="pen">✏</span> Comments to <b>R. Avalos</b>. <span class="sticker" style="margin-left:8px;">Draft</span></span>
+  <button class="btn" data-copy-as-prompt>Copy as prompt</button>
+</footer>
+
+</article>
+</body>
+</html>

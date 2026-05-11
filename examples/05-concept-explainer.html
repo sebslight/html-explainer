@@ -1,0 +1,1356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>Consistent hashing — a hands-on explainer</title>
+<!-- ============================================================
+     HTML EXPLAINER — canonical head block. Inline this in every page.
+     Paper/notebook system. Light + dark. Full interactive toolkit.
+     ============================================================ -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  /* ---- Tokens (light/paper default) ----------------------------------- */
+  :root {
+    --bg:        #f6f2e9;
+    --bg-rule:   #ece6d5;
+    --paper:     #fbf8ef;
+    --paper-2:   #f1ece0;
+    --ink:       #19170f;
+    --ink-2:     #3d362c;
+    --ink-3:     #8a8170;
+    --rule:      #d6cebb;
+    --rule-soft: #e6dfcc;
+    --blue:      #2f4a87;
+    --red:       #a83a2b;
+    --green:     #4f6f3a;
+    --gold:      #a37a1f;
+    --hi:        rgba(232,200,90,0.45);
+    --redline:   rgba(168,58,43,0.45);
+    --shadow:    0 1px 0 rgba(0,0,0,0.03), 0 12px 22px -22px rgba(60,40,10,0.12);
+    --tape:      rgba(229,209,140,0.72);
+
+    --f-serif:  "Newsreader", ui-serif, Georgia, serif;
+    --f-sans:   "Geist", ui-sans-serif, system-ui, sans-serif;
+    --f-mono:   "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+    --col-main:   760px;
+    --col-margin: 220px;
+    --col-gap:    48px;
+  }
+  :root[data-theme="dark"] {
+    --bg:        #14120d;
+    --bg-rule:   #1d1a12;
+    --paper:     #1f1c14;
+    --paper-2:   #272318;
+    --ink:       #ede4cf;
+    --ink-2:     #c5b99f;
+    --ink-3:     #8c8170;
+    --rule:      #3a3528;
+    --rule-soft: #2a2618;
+    --blue:      #92b0ee;
+    --red:       #e08a78;
+    --green:     #b3d098;
+    --gold:      #e0c177;
+    --hi:        rgba(228,191,75,0.32);
+    --redline:   rgba(224,138,120,0.45);
+    --shadow:    0 1px 0 rgba(0,0,0,0.5), 0 14px 24px -18px rgba(0,0,0,0.7);
+    --tape:      rgba(120,100,55,0.55);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:        #14120d; --bg-rule:#1d1a12; --paper:#1f1c14; --paper-2:#272318;
+      --ink:       #ede4cf; --ink-2:#c5b99f; --ink-3:#8c8170;
+      --rule:      #3a3528; --rule-soft:#2a2618;
+      --blue:#92b0ee; --red:#e08a78; --green:#b3d098; --gold:#e0c177;
+      --hi:rgba(228,191,75,0.32); --redline:rgba(224,138,120,0.45);
+      --shadow:0 1px 0 rgba(0,0,0,0.5), 0 14px 24px -18px rgba(0,0,0,0.7);
+      --tape:rgba(120,100,55,0.55);
+    }
+  }
+
+  /* ---- Reset & base --------------------------------------------------- */
+  *, *::before, *::after { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--f-sans);
+    font-size: 15.5px;
+    line-height: 1.6;
+    background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection { background: var(--hi); color: var(--ink); }
+
+  a {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-style: dashed;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in oklch, var(--ink) 40%, transparent);
+  }
+  a:hover { text-decoration-style: solid; text-decoration-color: var(--blue); color: var(--blue); }
+
+  hr { border: 0; border-top: 1px dashed var(--rule); margin: 2.5rem 0; }
+
+  /* ---- Page grid ------------------------------------------------------ */
+  .paper {
+    max-width: calc(var(--col-main) + var(--col-margin) + var(--col-gap) + 96px);
+    margin: 0 auto;
+    padding: 56px 48px 96px;
+    display: grid;
+    grid-template-columns: minmax(0, var(--col-main)) var(--col-margin);
+    column-gap: var(--col-gap);
+  }
+  .paper > * { grid-column: 1; }
+  .paper > .margin,
+  .paper > .toc,
+  .paper > aside.margin { grid-column: 2; }
+  @media (max-width: 1000px) {
+    .paper { grid-template-columns: 1fr; padding: 32px 22px 80px; }
+    .paper > .margin, .paper > .toc, .paper > aside.margin {
+      grid-column: 1;
+      border-left: 2px solid var(--rule);
+      padding-left: 14px;
+      margin: 0.5rem 0 1rem;
+    }
+  }
+
+  /* ---- Cover ---------------------------------------------------------- */
+  .cover {
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 36px;
+    margin-bottom: 36px;
+    position: relative;
+  }
+  .cover .eyebrow {
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 0 0 18px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .cover .eyebrow::before {
+    content: "";
+    width: 28px; height: 1px;
+    background: var(--ink-3);
+  }
+  .cover h1 {
+    font-family: var(--f-serif);
+    font-weight: 400;
+    font-size: clamp(42px, 6.4vw, 72px);
+    line-height: 1.02;
+    letter-spacing: -0.02em;
+    margin: 0 0 18px;
+    font-variation-settings: "opsz" 72;
+    text-wrap: balance;
+  }
+  .cover h1 em {
+    font-style: italic;
+    font-weight: 400;
+    color: var(--ink-2);
+  }
+  .cover .lede {
+    font-family: var(--f-serif);
+    font-size: 22px;
+    line-height: 1.4;
+    color: var(--ink-2);
+    margin: 0 0 28px;
+    max-width: 42ch;
+    text-wrap: pretty;
+    font-variation-settings: "opsz" 30;
+  }
+  .cover .meta {
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    color: var(--ink-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    align-items: center;
+  }
+  .cover .meta b { color: var(--ink-2); font-weight: 500; }
+  .cover .meta .tag {
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+
+  /* theme toggle */
+  .theme-toggle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: 6px 12px 6px 10px;
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-2);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: background 0.2s;
+  }
+  .theme-toggle:hover { background: var(--paper-2); }
+  .theme-toggle .dot {
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    background: var(--ink);
+    box-shadow: inset 4px -3px 0 var(--paper);
+  }
+
+  /* ---- Headings ------------------------------------------------------- */
+  h2, h3, h4 {
+    font-family: var(--f-serif);
+    font-weight: 500;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  h2 { font-size: 30px; line-height: 1.15; margin: 0 0 14px; font-variation-settings: "opsz" 36; font-weight: 500; }
+  h3 { font-size: 20px; line-height: 1.3; margin: 32px 0 8px; font-variation-settings: "opsz" 24; font-weight: 500; }
+  h4 {
+    font-family: var(--f-sans);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 26px 0 10px;
+  }
+
+  .chapter { scroll-margin-top: 24px; }
+  .chapter-h {
+    display: flex;
+    align-items: baseline;
+    gap: 24px;
+    border-top: 1px solid var(--rule);
+    padding-top: 28px;
+    margin-top: 64px;
+  }
+  .chapter-h h2 { margin: 0; flex: 1; }
+  .chapter-num {
+    font-family: var(--f-serif);
+    font-style: italic;
+    font-size: 44px;
+    line-height: 0.9;
+    color: var(--ink-3);
+    letter-spacing: -0.01em;
+    font-variation-settings: "opsz" 60;
+    align-self: flex-start;
+    margin-top: -6px;
+    min-width: 56px;
+  }
+
+  /* ---- Body text ------------------------------------------------------ */
+  p { margin: 0 0 1.1em; text-wrap: pretty; }
+  .lede { font-family: var(--f-serif); font-size: 21px; line-height: 1.4; color: var(--ink-2); font-variation-settings: "opsz" 28; }
+
+  mark {
+    background: linear-gradient(180deg, transparent 12%, var(--hi) 12%, var(--hi) 88%, transparent 88%);
+    color: inherit;
+    padding: 0 2px;
+  }
+  .redline {
+    background: linear-gradient(180deg, transparent 88%, var(--redline) 88%, var(--redline) 96%, transparent 96%);
+  }
+  dfn {
+    font-style: normal;
+    border-bottom: 1px dotted var(--ink-3);
+    cursor: help;
+  }
+
+  blockquote.pull {
+    border: 0;
+    margin: 32px -8px;
+    padding: 0 0 0 24px;
+    border-left: 2px solid var(--red);
+    font-family: var(--f-serif);
+    font-style: italic;
+    font-size: 24px;
+    line-height: 1.35;
+    color: var(--ink-2);
+    font-variation-settings: "opsz" 30;
+  }
+  blockquote.pull cite {
+    display: block;
+    font-style: normal;
+    font-size: 12px;
+    font-family: var(--f-sans);
+    color: var(--ink-3);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin-top: 10px;
+  }
+
+  ul, ol { padding-left: 1.4em; margin: 0 0 1.1em; }
+  li { margin-bottom: 0.3em; }
+  li::marker { color: var(--ink-3); }
+
+  /* ---- Margin column -------------------------------------------------- */
+  .margin, aside.margin {
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--ink-3);
+    align-self: start;
+    position: relative;
+  }
+  .margin > * { margin: 0 0 0.7em; }
+  .margin b, .margin strong { color: var(--ink-2); font-weight: 500; }
+  .margin a { color: var(--ink-2); }
+  .margin-label {
+    font-family: var(--f-sans);
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 4px;
+    display: block;
+  }
+  .margin .ref {
+    border-top: 1px solid var(--rule);
+    padding-top: 6px;
+    font-family: var(--f-mono);
+    font-size: 11px;
+  }
+
+  /* ---- TOC ------------------------------------------------------------ */
+  .toc {
+    position: sticky;
+    top: 24px;
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    align-self: start;
+  }
+  .toc .toc-label {
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .toc ol { list-style: none; padding: 0; margin: 0; }
+  .toc ol li { display: flex; gap: 8px; margin: 3px 0; }
+  .toc ol li .n { color: var(--ink-3); font-family: var(--f-mono); font-size: 11px; min-width: 18px; padding-top: 1px; }
+  .toc ol li a { color: var(--ink-2); text-decoration: none; line-height: 1.35; }
+  .toc ol li a:hover { color: var(--blue); }
+  .toc ol li.active a { color: var(--ink); font-weight: 500; }
+
+  /* ---- Callouts ------------------------------------------------------- */
+  .note {
+    margin: 22px 0;
+    padding: 14px 18px 14px 20px;
+    border: 1px solid var(--rule);
+    border-left-width: 3px;
+    background: var(--paper);
+    border-radius: 2px;
+    font-size: 16px;
+    line-height: 1.55;
+    color: var(--ink-2);
+    position: relative;
+  }
+  .note > :first-child { margin-top: 0; }
+  .note > :last-child { margin-bottom: 0; }
+  .note .note-label {
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    font-weight: 600;
+    margin-right: 8px;
+  }
+  .note--tip   { border-left-color: var(--green); }
+  .note--tip   .note-label { color: var(--green); }
+  .note--warn  { border-left-color: var(--red); }
+  .note--warn  .note-label { color: var(--red); }
+  .note--info  { border-left-color: var(--blue); }
+  .note--info  .note-label { color: var(--blue); }
+  .note--quiet { border-left-color: var(--ink-3); }
+  .note--quiet .note-label { color: var(--ink-3); }
+
+  /* ---- Code ----------------------------------------------------------- */
+  code, kbd, samp {
+    font-family: var(--f-mono);
+    font-size: 0.88em;
+  }
+  p code, li code, td code {
+    background: var(--paper-2);
+    border: 1px solid var(--rule-soft);
+    border-radius: 3px;
+    padding: 0.5px 5px;
+    font-size: 0.84em;
+  }
+  pre {
+    font-family: var(--f-mono);
+    font-size: 13.5px;
+    line-height: 1.55;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 14px 18px;
+    margin: 22px 0;
+    overflow-x: auto;
+    position: relative;
+    box-shadow: var(--shadow);
+  }
+  pre code { display: block; }
+  pre .copy {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  pre:hover .copy { opacity: 1; }
+
+  /* diff */
+  pre.diff { padding: 0; }
+  pre.diff .file {
+    background: var(--paper-2);
+    border-bottom: 1px solid var(--rule);
+    padding: 8px 14px;
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-2);
+    display: flex;
+    justify-content: space-between;
+  }
+  pre.diff .file .meta { color: var(--ink-3); font-family: var(--f-mono); font-size: 11px; }
+  pre.diff .body { padding: 8px 0; }
+  pre.diff .row { display: grid; grid-template-columns: 36px 36px 1fr; column-gap: 0; }
+  pre.diff .row .ln { text-align: right; padding: 0 10px; color: var(--ink-3); font-size: 11.5px; user-select: none; }
+  pre.diff .row .src { padding: 0 14px 0 6px; white-space: pre; }
+  pre.diff .row.add { background: color-mix(in oklch, var(--green) 14%, var(--paper)); }
+  pre.diff .row.add .src::before { content: "+ "; color: var(--green); }
+  pre.diff .row.del { background: color-mix(in oklch, var(--red) 14%, var(--paper)); }
+  pre.diff .row.del .src::before { content: "− "; color: var(--red); }
+  pre.diff .row.ctx .src::before { content: "  "; }
+  pre.diff .row.hunk { background: var(--paper-2); color: var(--ink-3); padding: 4px 0; font-size: 11.5px; }
+  pre.diff .row.hunk .src::before { content: ""; }
+
+  /* annotated code */
+  .code-annotated {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 200px;
+    gap: 18px;
+    margin: 22px 0;
+    align-items: start;
+  }
+  .code-annotated pre { margin: 0; }
+  .code-annotated .margin-notes {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-3);
+    line-height: 1.45;
+  }
+  .code-annotated .margin-notes li {
+    border-left: 2px solid var(--rule);
+    padding: 4px 0 4px 10px;
+    margin: 0 0 8px;
+    position: relative;
+  }
+  .code-annotated .margin-notes li b {
+    display: block;
+    color: var(--blue);
+    font-family: var(--f-mono);
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+  @media (max-width: 720px) {
+    .code-annotated { grid-template-columns: 1fr; }
+  }
+
+  /* ---- Tables --------------------------------------------------------- */
+  table.grid, table.risk {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 22px 0;
+    font-family: var(--f-sans);
+    font-size: 13.5px;
+  }
+  table.grid th, table.grid td,
+  table.risk th, table.risk td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  table.grid th, table.risk th {
+    font-weight: 600;
+    color: var(--ink-3);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--ink-3);
+  }
+  table.grid tbody tr:nth-child(even) { background: color-mix(in oklch, var(--paper) 50%, transparent); }
+  table.risk td .sev {
+    display: inline-block;
+    font-family: var(--f-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 2px 8px;
+    border-radius: 2px;
+    border: 1px solid currentColor;
+  }
+  table.risk td[data-sev="high"] .sev { color: var(--red); background: color-mix(in oklch, var(--red) 15%, transparent); }
+  table.risk td[data-sev="med"]  .sev { color: var(--gold); background: color-mix(in oklch, var(--gold) 15%, transparent); }
+  table.risk td[data-sev="low"]  .sev { color: var(--green); background: color-mix(in oklch, var(--green) 15%, transparent); }
+
+  /* ---- Lists: steps, timeline, glossary ------------------------------- */
+  ol.steps { list-style: none; padding: 0; counter-reset: stp; }
+  ol.steps > li {
+    counter-increment: stp;
+    display: grid;
+    grid-template-columns: 56px 1fr;
+    column-gap: 14px;
+    padding: 14px 0;
+    border-top: 1px solid var(--rule-soft);
+  }
+  ol.steps > li:first-child { border-top: 0; }
+  ol.steps > li > * { grid-column: 2; }
+  ol.steps > li::before {
+    content: counter(stp, decimal-leading-zero);
+    grid-column: 1;
+    grid-row: 1;
+    font-family: var(--f-serif);
+    font-style: italic;
+    font-size: 32px;
+    color: var(--ink-3);
+    line-height: 1.1;
+    font-variation-settings: "opsz" 40;
+  }
+  ol.steps > li h4 { margin: 2px 0 4px; color: var(--ink); font-family: var(--f-serif); font-style: normal; font-size: 17px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  ol.steps > li p { font-size: 15.5px; color: var(--ink-2); margin-bottom: 0; }
+
+  ol.timeline { list-style: none; padding: 0; margin: 22px 0; position: relative; }
+  ol.timeline::before {
+    content: "";
+    position: absolute;
+    left: 7px; top: 6px; bottom: 6px;
+    width: 1px;
+    background: var(--rule);
+  }
+  ol.timeline > li {
+    padding: 8px 0 14px 28px;
+    position: relative;
+    margin: 0;
+  }
+  ol.timeline > li::before {
+    content: "";
+    position: absolute;
+    left: 2px; top: 14px;
+    width: 11px; height: 11px;
+    border-radius: 50%;
+    background: var(--paper);
+    border: 2px solid var(--blue);
+  }
+  ol.timeline > li.done::before { background: var(--blue); }
+  ol.timeline > li.warn::before { border-color: var(--red); background: var(--red); }
+  ol.timeline > li .when {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    display: block;
+    margin-bottom: 2px;
+  }
+  ol.timeline > li h4 {
+    margin: 0 0 4px;
+    font-family: var(--f-serif);
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--ink);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  ol.timeline > li p { margin: 0; font-size: 15px; color: var(--ink-2); }
+
+  dl.glossary {
+    display: grid;
+    grid-template-columns: minmax(140px, 30%) 1fr;
+    gap: 6px 24px;
+    margin: 22px 0;
+    border-top: 1px solid var(--rule-soft);
+  }
+  dl.glossary dt {
+    border-bottom: 1px solid var(--rule-soft);
+    padding: 10px 0;
+    font-family: var(--f-serif);
+    font-style: italic;
+    color: var(--ink);
+    font-variation-settings: "opsz" 24;
+  }
+  dl.glossary dd {
+    border-bottom: 1px solid var(--rule-soft);
+    padding: 10px 0;
+    margin: 0;
+    font-size: 15.5px;
+    color: var(--ink-2);
+  }
+
+  /* ---- Options grid --------------------------------------------------- */
+  .options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 18px;
+    margin: 22px 0;
+  }
+  .option {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .option > header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 8px;
+    gap: 10px;
+  }
+  .option > header h3 {
+    margin: 0;
+    font-size: 19px;
+    font-family: var(--f-serif);
+  }
+  .option .verdict {
+    font-family: var(--f-sans);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+  .option[data-verdict="pick"]  .verdict { color: var(--green); }
+  .option[data-verdict="maybe"] .verdict { color: var(--gold); }
+  .option[data-verdict="pass"]  .verdict { color: var(--red); opacity: 0.85; }
+  .option p { font-size: 15px; color: var(--ink-2); }
+  .option > .body { flex: 1; }
+  .tradeoffs {
+    border-top: 1px dashed var(--rule);
+    padding-top: 12px;
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .tradeoffs h5 {
+    font-family: var(--f-sans);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 600;
+    margin: 0 0 6px;
+  }
+  .tradeoffs ul { list-style: none; padding: 0; margin: 0; }
+  .tradeoffs li { margin-bottom: 4px; padding-left: 14px; position: relative; line-height: 1.4; }
+  .tradeoffs .pros li::before { content: "+"; color: var(--green); position: absolute; left: 0; font-weight: 600; }
+  .tradeoffs .cons li::before { content: "−"; color: var(--red); position: absolute; left: 0; font-weight: 600; }
+
+  /* ---- Tabs ----------------------------------------------------------- */
+  .tabs { margin: 22px 0; }
+  .tabs > nav {
+    display: flex;
+    gap: 0;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .tabs > nav button {
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--ink-3);
+    font-family: var(--f-sans);
+    font-size: 13px;
+    padding: 9px 14px;
+    margin-bottom: -1px;
+    cursor: pointer;
+    letter-spacing: 0.02em;
+  }
+  .tabs > nav button:hover { color: var(--ink-2); }
+  .tabs > nav button.active {
+    color: var(--ink);
+    border-bottom-color: var(--ink);
+  }
+  .tabs > section { display: none; }
+  .tabs > section.active { display: block; }
+
+  /* ---- Details / drilldown ------------------------------------------- */
+  details.drilldown {
+    border-top: 1px solid var(--rule-soft);
+    padding: 10px 0;
+  }
+  details.drilldown:last-of-type { border-bottom: 1px solid var(--rule-soft); }
+  details.drilldown > summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-family: var(--f-serif);
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  details.drilldown > summary::-webkit-details-marker { display: none; }
+  details.drilldown > summary::before {
+    content: "+";
+    font-family: var(--f-mono);
+    color: var(--ink-3);
+    font-size: 14px;
+    width: 14px;
+  }
+  details.drilldown[open] > summary::before { content: "−"; }
+  details.drilldown > :not(summary) { margin-top: 10px; padding-left: 24px; }
+
+  /* ---- Stickers / tape ------------------------------------------------ */
+  .sticker {
+    display: inline-block;
+    font-family: var(--f-sans);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--red);
+    border: 2px solid var(--red);
+    border-radius: 4px;
+    padding: 3px 9px;
+    transform: rotate(-3deg);
+    opacity: 0.85;
+  }
+  .tape {
+    display: inline-block;
+    width: 70px; height: 18px;
+    background: var(--tape);
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.04) inset;
+    transform: rotate(-4deg);
+  }
+
+  /* ---- Tweaker (interactive sliders) --------------------------------- */
+  .tweaker {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 18px 20px;
+    margin: 22px 0;
+    box-shadow: var(--shadow);
+  }
+  .tweaker > h4 {
+    margin: 0 0 12px;
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 600;
+  }
+  .tweak-row {
+    display: grid;
+    grid-template-columns: 110px 1fr 60px;
+    gap: 14px;
+    align-items: center;
+    padding: 6px 0;
+    font-family: var(--f-sans);
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .tweak-row label { color: var(--ink-2); }
+  .tweak-row .val { font-family: var(--f-mono); font-size: 12px; color: var(--blue); text-align: right; }
+  .tweak-row input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    background: transparent;
+    height: 18px;
+  }
+  .tweak-row input[type="range"]::-webkit-slider-runnable-track {
+    height: 2px;
+    background: var(--rule);
+    border-radius: 2px;
+  }
+  .tweak-row input[type="range"]::-moz-range-track {
+    height: 2px;
+    background: var(--rule);
+    border-radius: 2px;
+  }
+  .tweak-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 2px solid var(--paper);
+    box-shadow: 0 0 0 1px var(--ink);
+    margin-top: -7px;
+    cursor: pointer;
+  }
+  .tweak-row input[type="range"]::-moz-range-thumb {
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 2px solid var(--paper);
+    box-shadow: 0 0 0 1px var(--ink);
+    cursor: pointer;
+  }
+
+  /* ---- Diagram (SVG hand-feel) ---------------------------------------- */
+  figure.diagram, figure.figure {
+    margin: 28px 0;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 22px;
+    box-shadow: var(--shadow);
+  }
+  figure.diagram svg, figure.figure img, figure.figure svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  figure.figure img { border: 1px solid var(--rule); }
+  figure figcaption {
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 10px;
+    text-align: center;
+    font-style: normal;
+  }
+  svg.hand { color: var(--ink); }
+  svg.hand text { font-family: var(--f-serif); fill: var(--ink); }
+  svg.hand .box {
+    fill: var(--paper-2);
+    stroke: var(--ink);
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+  }
+  svg.hand .box.accent { fill: color-mix(in oklch, var(--blue) 18%, var(--paper-2)); stroke: var(--blue); }
+  svg.hand .box.warn   { fill: color-mix(in oklch, var(--red) 18%, var(--paper-2)); stroke: var(--red); }
+  svg.hand .arrow {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  svg.hand .arrow.dashed { stroke-dasharray: 5 4; }
+  svg.hand .label { font-size: 13px; font-family: var(--f-sans); fill: var(--ink-2); }
+  svg.hand .label-sm { font-size: 11px; font-family: var(--f-mono); fill: var(--ink-3); }
+
+  /* ---- Buttons -------------------------------------------------------- */
+  button.btn, .copy {
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  button.btn:hover, .copy:hover { background: var(--paper-2); color: var(--ink); border-color: var(--ink-3); }
+  button.btn.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  button.btn.primary:hover { background: var(--ink-2); color: var(--paper); }
+  .copy.copied { color: var(--green); border-color: var(--green); }
+
+  /* ---- Colophon ------------------------------------------------------- */
+  footer.colophon {
+    margin-top: 80px;
+    padding-top: 24px;
+    border-top: 1px solid var(--rule);
+    font-family: var(--f-sans);
+    font-size: 12px;
+    color: var(--ink-3);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  footer.colophon .pen { font-family: var(--f-serif); font-style: italic; color: var(--ink-2); }
+
+  /* ---- Misc ----------------------------------------------------------- */
+  .kbd {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    border: 1px solid var(--rule);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    padding: 1px 6px;
+    background: var(--paper);
+    color: var(--ink-2);
+  }
+
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 18px;
+    margin: 22px 0;
+  }
+  .stat {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 14px 16px;
+    box-shadow: var(--shadow);
+  }
+  .stat .n {
+    font-family: var(--f-serif);
+    font-size: 36px;
+    line-height: 1;
+    font-variation-settings: "opsz" 48;
+    color: var(--ink);
+    font-feature-settings: "lnum";
+    font-variant-numeric: lining-nums;
+  }
+  .stat .n .unit { font-size: 16px; color: var(--ink-3); margin-left: 2px; }
+  .stat .lbl {
+    font-family: var(--f-sans);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-top: 6px;
+  }
+  .stat .delta { font-family: var(--f-mono); font-size: 11px; margin-left: 6px; }
+  .stat .delta.up { color: var(--green); }
+  .stat .delta.down { color: var(--red); }
+</style>
+<script>
+(() => {
+  // ---- Theme ----------------------------------------------------------
+  const root = document.documentElement;
+  const stored = localStorage.getItem("explainer-theme");
+  if (stored) root.setAttribute("data-theme", stored);
+  window.toggleTheme = () => {
+    const cur = root.getAttribute("data-theme")
+      || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const next = cur === "dark" ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    localStorage.setItem("explainer-theme", next);
+    const lbl = document.querySelector(".theme-toggle .lbl");
+    if (lbl) lbl.textContent = next === "dark" ? "Light" : "Dark";
+  };
+
+  document.addEventListener("DOMContentLoaded", () => {
+    // Theme toggle label init
+    const lbl = document.querySelector(".theme-toggle .lbl");
+    if (lbl) {
+      const cur = root.getAttribute("data-theme")
+        || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      lbl.textContent = cur === "dark" ? "Light" : "Dark";
+    }
+
+    // ---- Copy buttons -------------------------------------------------
+    document.querySelectorAll("pre:not(.diff)").forEach(pre => {
+      if (pre.querySelector(".copy")) return;
+      const btn = document.createElement("button");
+      btn.className = "copy";
+      btn.textContent = "Copy";
+      btn.addEventListener("click", () => {
+        navigator.clipboard.writeText(pre.querySelector("code")?.innerText || pre.innerText);
+        btn.textContent = "Copied";
+        btn.classList.add("copied");
+        setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("copied"); }, 1200);
+      });
+      pre.appendChild(btn);
+    });
+
+    document.querySelectorAll(".copy[data-target]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const tgt = document.querySelector(btn.dataset.target);
+        if (!tgt) return;
+        navigator.clipboard.writeText(tgt.innerText);
+        const t = btn.textContent;
+        btn.textContent = "Copied";
+        btn.classList.add("copied");
+        setTimeout(() => { btn.textContent = t; btn.classList.remove("copied"); }, 1200);
+      });
+    });
+
+    // ---- Tabs ---------------------------------------------------------
+    document.querySelectorAll(".tabs").forEach(tabs => {
+      const nav = tabs.querySelector("nav");
+      const panels = [...tabs.querySelectorAll(":scope > section")];
+      if (!nav) {
+        const newNav = document.createElement("nav");
+        panels.forEach((p, i) => {
+          const b = document.createElement("button");
+          b.textContent = p.dataset.title || `Tab ${i + 1}`;
+          b.addEventListener("click", () => activate(i));
+          newNav.appendChild(b);
+        });
+        tabs.prepend(newNav);
+      } else {
+        [...nav.querySelectorAll("button")].forEach((b, i) => {
+          b.addEventListener("click", () => activate(i));
+        });
+      }
+      const activate = (idx) => {
+        [...tabs.querySelector("nav").children].forEach((b, i) => b.classList.toggle("active", i === idx));
+        panels.forEach((p, i) => p.classList.toggle("active", i === idx));
+      };
+      activate(0);
+    });
+
+    // ---- Tweakers -----------------------------------------------------
+    document.querySelectorAll(".tweaker").forEach(tw => {
+      const target = tw.dataset.target ? document.querySelector(tw.dataset.target) : tw;
+      tw.querySelectorAll('input[type="range"]').forEach(input => {
+        const row = input.closest(".tweak-row");
+        const val = row?.querySelector(".val");
+        const cssVar = input.dataset.var;
+        const unit = input.dataset.unit || "";
+        const update = () => {
+          if (val) val.textContent = input.value + unit;
+          if (cssVar && target) target.style.setProperty(cssVar, input.value + unit);
+          tw.dispatchEvent(new CustomEvent("tweak", { detail: { name: input.name, value: input.value }, bubbles: true }));
+        };
+        input.addEventListener("input", update);
+        update();
+      });
+    });
+
+    // ---- TOC scrollspy ------------------------------------------------
+    const toc = document.querySelector(".toc");
+    if (toc) {
+      const links = [...toc.querySelectorAll("a[href^='#']")];
+      const sections = links.map(a => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+      const onScroll = () => {
+        const y = window.scrollY + 80;
+        let active = 0;
+        sections.forEach((s, i) => { if (s.offsetTop <= y) active = i; });
+        toc.querySelectorAll("li").forEach((li, i) => li.classList.toggle("active", i === active));
+      };
+      window.addEventListener("scroll", onScroll, { passive: true });
+      onScroll();
+    }
+
+    // ---- Copy-as-prompt ----------------------------------------------
+    const copyPromptBtn = document.querySelector("[data-copy-as-prompt]");
+    if (copyPromptBtn) {
+      copyPromptBtn.addEventListener("click", () => {
+        const title = document.querySelector(".cover h1")?.innerText || document.title;
+        const lede = document.querySelector(".cover .lede")?.innerText || "";
+        const body = [...document.querySelectorAll(".chapter")].map(ch => {
+          const h = ch.querySelector("h2")?.innerText || "";
+          const text = ch.innerText.replace(/^\s*\d+\s*/, "").replace(/\n{3,}/g, "\n\n");
+          return `## ${h}\n\n${text}`;
+        }).join("\n\n---\n\n");
+        const prompt = `Continue working from this explainer.\n\n# ${title}\n\n${lede}\n\n${body}`;
+        navigator.clipboard.writeText(prompt);
+        const t = copyPromptBtn.textContent;
+        copyPromptBtn.textContent = "Copied as prompt";
+        setTimeout(() => copyPromptBtn.textContent = t, 1400);
+      });
+    }
+  });
+})();
+</script>
+
+</head>
+<body>
+<article class="paper">
+
+<header class="cover">
+  <button class="theme-toggle" onclick="toggleTheme()"><span class="dot"></span><span class="lbl">Dark</span></button>
+  <p class="eyebrow">Concept explainer</p>
+  <h1><em>Consistent hashing</em>, with a ring you can poke at.</h1>
+  <p class="lede">The classic trick for distributing keys across a fleet of nodes — small enough to grasp in ten minutes, deep enough to keep paying off. Add a node, remove one, watch what moves.</p>
+  <p class="meta">
+    <span><b>Reading</b> 10 min, plus tinkering</span>
+    <span class="tag">distributed systems</span>
+    <span class="tag">interactive</span>
+  </p>
+</header>
+
+<nav class="toc">
+  <div class="toc-label">Sections</div>
+  <ol>
+    <li><span class="n">01</span><a href="#problem">The problem</a></li>
+    <li><span class="n">02</span><a href="#ring">The ring</a></li>
+    <li><span class="n">03</span><a href="#poke">Poke at it</a></li>
+    <li><span class="n">04</span><a href="#virtual">Virtual nodes</a></li>
+    <li><span class="n">05</span><a href="#vs">vs. the alternatives</a></li>
+    <li><span class="n">06</span><a href="#glossary">Glossary</a></li>
+  </ol>
+</nav>
+
+<section class="chapter" id="problem">
+  <header class="chapter-h"><span class="chapter-num">01</span><h2>The problem</h2></header>
+  <p class="lede">You have a million keys and ten nodes. Each key lives on exactly one node. When you add an eleventh node, you'd like as few keys as possible to move — because every key that moves is a cache miss, a network round-trip, or both.</p>
+
+  <p>The naive answer is <code>node = hash(key) % N</code>. It works until <code>N</code> changes. Add one node and almost every key picks a different bucket. The cache evaporates.</p>
+
+  <aside class="margin">
+    <span class="margin-label">For scale</span>
+    <code>hash(key) % 10 → hash(key) % 11</code> moves about 91% of keys. <code>% 11 → % 12</code> moves about 92%. Catastrophic when each move is a cache reseed.
+  </aside>
+</section>
+
+<section class="chapter" id="ring">
+  <header class="chapter-h"><span class="chapter-num">02</span><h2>The ring</h2></header>
+  <p>Instead of modulo, picture a circle from 0 to 2³². Place each node at <code>hash(node_id)</code>. To find a key's home, hash it, then <mark>walk clockwise to the next node</mark>.</p>
+
+  <p>Add a node and only the slice between it and its anticlockwise neighbour reassigns. Remove a node and only its keys go to the next one clockwise. The fraction of keys that move is roughly <code>1 / N</code>, not <code>N / (N+1)</code>.</p>
+
+  <figure class="diagram">
+    <svg class="hand" viewBox="0 0 380 280" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="190" cy="140" r="100" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 5" opacity="0.5"/>
+      <circle cx="190" cy="40"  r="9" class="box accent"/>
+      <text  x="190" y="28"  text-anchor="middle" class="label">A</text>
+      <circle cx="277" cy="183" r="9" class="box accent"/>
+      <text  x="296" y="187" class="label">B</text>
+      <circle cx="120" cy="220" r="9" class="box accent"/>
+      <text  x="106" y="244" class="label">C</text>
+      <circle cx="98"  cy="100" r="9" class="box accent"/>
+      <text  x="78"  y="100" class="label">D</text>
+
+      <circle cx="148" cy="48" r="4" fill="currentColor"/>
+      <text  x="140" y="40" class="label-sm">k₁</text>
+      <circle cx="240" cy="58" r="4" fill="currentColor"/>
+      <text  x="248" y="50" class="label-sm">k₂</text>
+      <circle cx="260" cy="100" r="4" fill="currentColor"/>
+      <text  x="270" y="100" class="label-sm">k₃</text>
+      <circle cx="200" cy="232" r="4" fill="currentColor"/>
+      <text  x="205" y="248" class="label-sm">k₄</text>
+    </svg>
+    <figcaption>Four nodes, four keys. Each key belongs to the next node clockwise: k₁→A, k₂→B, k₃→B, k₄→C.</figcaption>
+  </figure>
+</section>
+
+<section class="chapter" id="poke">
+  <header class="chapter-h"><span class="chapter-num">03</span><h2>Poke at it</h2></header>
+  <p class="lede">Add and remove nodes. Watch the highlighted slice — that's the only part of the keyspace that has to move. Crank the keys slider up to see the load distribution.</p>
+
+  <div class="tweaker" data-target="#ring-demo">
+    <h4>Ring parameters</h4>
+    <div class="tweak-row"><label>Nodes</label><input type="range" name="nodes" min="2" max="12" value="4" data-var="--n-nodes"><span class="val"></span></div>
+    <div class="tweak-row"><label>Keys</label><input type="range" name="keys" min="10" max="400" value="80" data-var="--n-keys"><span class="val"></span></div>
+    <div class="tweak-row"><label>Wobble (jitter)</label><input type="range" name="wobble" min="0" max="100" value="40" data-var="--wobble"><span class="val"></span></div>
+  </div>
+
+  <figure class="diagram" id="ring-demo">
+    <svg viewBox="0 0 720 380" xmlns="http://www.w3.org/2000/svg" class="hand" id="ring-svg">
+      <g id="ring-g"></g>
+    </svg>
+    <figcaption><span id="ring-stats" style="font-family:var(--f-mono);font-size:11px;">—</span></figcaption>
+  </figure>
+
+  <script>
+  (() => {
+    // tiny pseudo-random
+    const rand = (seed) => {
+      let s = seed | 0;
+      return () => { s = (s * 1664525 + 1013904223) | 0; return ((s >>> 0) % 100000) / 100000; };
+    };
+    const SVG = document.getElementById("ring-svg");
+    const G   = document.getElementById("ring-g");
+    const STATS = document.getElementById("ring-stats");
+    const cx = 360, cy = 180, R = 130, NS = "http://www.w3.org/2000/svg";
+
+    const palette = ["#2f4a87","#a83a2b","#4f6f3a","#a37a1f","#6a4a89","#3b7a8e","#a8633c","#5b6a3d","#8e3a5d","#3a5f4f","#7a4e2a","#446a8a"];
+
+    function render(nNodes, nKeys, wobble) {
+      G.innerHTML = "";
+      // base ring
+      const ring = document.createElementNS(NS, "circle");
+      ring.setAttribute("cx", cx); ring.setAttribute("cy", cy); ring.setAttribute("r", R);
+      ring.setAttribute("fill", "none");
+      ring.setAttribute("stroke", "currentColor");
+      ring.setAttribute("stroke-dasharray", "3 5");
+      ring.setAttribute("opacity", "0.45");
+      ring.setAttribute("stroke-width", "1.2");
+      G.appendChild(ring);
+
+      // node positions, with wobble for hash-randomness illusion
+      const rng = rand(99);
+      const nodes = [];
+      for (let i = 0; i < nNodes; i++) {
+        const base = (i / nNodes) * Math.PI * 2;
+        const jitter = (rng() - 0.5) * (wobble / 100) * (Math.PI / nNodes);
+        nodes.push({ angle: base + jitter, id: i });
+      }
+      nodes.sort((a,b) => a.angle - b.angle);
+
+      // draw keys, color by next-clockwise node
+      const krng = rand(7);
+      const buckets = new Array(nNodes).fill(0);
+      for (let k = 0; k < nKeys; k++) {
+        const a = krng() * Math.PI * 2;
+        // find next node clockwise
+        let owner = nodes.find(n => n.angle >= a) || nodes[0];
+        buckets[owner.id] += 1;
+        const x = cx + Math.cos(a) * R;
+        const y = cy + Math.sin(a) * R;
+        const c = document.createElementNS(NS, "circle");
+        c.setAttribute("cx", x); c.setAttribute("cy", y);
+        c.setAttribute("r", 2.4);
+        c.setAttribute("fill", palette[owner.id % palette.length]);
+        c.setAttribute("opacity", "0.85");
+        G.appendChild(c);
+      }
+
+      // draw nodes on top
+      nodes.forEach((n, idx) => {
+        const x = cx + Math.cos(n.angle) * R;
+        const y = cy + Math.sin(n.angle) * R;
+        const color = palette[n.id % palette.length];
+
+        const dot = document.createElementNS(NS, "circle");
+        dot.setAttribute("cx", x); dot.setAttribute("cy", y);
+        dot.setAttribute("r", 10);
+        dot.setAttribute("fill", "var(--paper-2)");
+        dot.setAttribute("stroke", color);
+        dot.setAttribute("stroke-width", 2);
+        G.appendChild(dot);
+
+        const label = document.createElementNS(NS, "text");
+        label.setAttribute("x", x + Math.cos(n.angle) * 22);
+        label.setAttribute("y", y + Math.sin(n.angle) * 22 + 4);
+        label.setAttribute("text-anchor", "middle");
+        label.setAttribute("font-family", "var(--f-sans)");
+        label.setAttribute("font-size", "11px");
+        label.setAttribute("fill", color);
+        label.textContent = String.fromCharCode(65 + n.id);
+        G.appendChild(label);
+      });
+
+      // load stats
+      const ideal = nKeys / nNodes;
+      const max = Math.max(...buckets);
+      const min = Math.min(...buckets);
+      const skew = ((max - min) / ideal * 100).toFixed(0);
+      STATS.textContent = `${nNodes} nodes · ${nKeys} keys · ideal/node ${ideal.toFixed(1)} · observed range ${min}–${max} · skew ${skew}%`;
+    }
+
+    const onTweak = () => {
+      const tw = document.querySelector(".tweaker");
+      const n = parseInt(tw.querySelector('[name="nodes"]').value, 10);
+      const k = parseInt(tw.querySelector('[name="keys"]').value, 10);
+      const w = parseInt(tw.querySelector('[name="wobble"]').value, 10);
+      render(n, k, w);
+    };
+    document.addEventListener("DOMContentLoaded", () => {
+      const tw = document.querySelector(".tweaker");
+      tw.addEventListener("input", onTweak);
+      onTweak();
+    });
+  })();
+  </script>
+
+  <aside class="note note--tip"><span class="note-label">Try this</span> Set nodes to 3, keys to 200, wobble to 0. The skew jumps because real hash functions don't space nodes evenly. That's exactly why we need virtual nodes — next section.</aside>
+</section>
+
+<section class="chapter" id="virtual">
+  <header class="chapter-h"><span class="chapter-num">04</span><h2>Virtual nodes</h2></header>
+  <p>The ring above has uneven slices because four random points on a circle don't carve it into equal arcs. The fix: place each node at <em>many</em> points instead of one. A node "A" lives at <code>hash(A · 0)</code>, <code>hash(A · 1)</code>, …, <code>hash(A · 199)</code>. With 200 virtual nodes per physical node, the law of large numbers takes care of the rest.</p>
+
+  <div class="code-annotated">
+    <pre><code>class Ring {
+  constructor(vnodes = 200) { this.v = vnodes; this.points = []; }
+
+  add(nodeId) {
+    for (let i = 0; i < this.v; i++) {
+      this.points.push({ h: hash(nodeId + ":" + i), nodeId });
+    }
+    this.points.sort((a, b) => a.h - b.h);
+  }
+
+  ownerOf(key) {
+    const h = hash(key);
+    // binary search for first point with h >= key hash
+    let lo = 0, hi = this.points.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.points[mid].h < h) lo = mid + 1; else hi = mid;
+    }
+    return this.points[lo % this.points.length].nodeId;
+  }
+}</code></pre>
+    <ul class="margin-notes">
+      <li><b>v</b> 200 is a common default. More vnodes ⇒ smoother distribution, more memory.</li>
+      <li><b>add</b> Each physical node sprays 200 points around the ring. Sorting is O(n log n) once.</li>
+      <li><b>ownerOf</b> Binary search lands in O(log v·N). Hot enough that you cache the array on the lookup path.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="chapter" id="vs">
+  <header class="chapter-h"><span class="chapter-num">05</span><h2>vs. the alternatives</h2></header>
+
+  <table class="grid">
+    <thead><tr><th>Approach</th><th>Keys moved on +1 node</th><th>Skew at 4 nodes</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td>Modulo</td><td><span class="redline">~91%</span></td><td>0%</td><td>Static fleet, can absorb a reseed.</td></tr>
+      <tr><td>Rendezvous (HRW)</td><td>~25%</td><td>0%</td><td>Few nodes, every lookup walks all of them.</td></tr>
+      <tr><td><b>Consistent hashing</b></td><td><mark>~25%</mark></td><td>~10% (with vnodes)</td><td>The default. Fast lookups, easy to reason about.</td></tr>
+      <tr><td>Jump consistent hash</td><td>~25%</td><td>~0%</td><td>Bucket count must be known and contiguous. No vnodes.</td></tr>
+    </tbody>
+  </table>
+
+  <blockquote class="pull">
+    Consistent hashing is the boring choice — and that's almost always the right reason to pick it.
+    <cite>— a cache engineer, at some point</cite>
+  </blockquote>
+</section>
+
+<section class="chapter" id="glossary">
+  <header class="chapter-h"><span class="chapter-num">06</span><h2>Glossary</h2></header>
+  <dl class="glossary">
+    <dt>Keyspace</dt><dd>The set of all possible hashed keys. By convention, integers 0 to 2³²−1 visualized as a ring.</dd>
+    <dt>Virtual node</dt><dd>One of many ring positions a single physical node occupies. Smooths the distribution.</dd>
+    <dt>Skew</dt><dd>The gap between the most-loaded and least-loaded node, expressed as a fraction of the ideal load.</dd>
+    <dt>Walk clockwise</dt><dd>Convention for finding a key's owner: hash the key, then take the next node at-or-after that point.</dd>
+    <dt>Reseed</dt><dd>When all keys move and caches refill from scratch. The thing consistent hashing is built to avoid.</dd>
+  </dl>
+</section>
+
+<footer class="colophon">
+  <span><span class="pen">✏</span> Adapted from a thirty-year-old MIT paper. Pictures my own.</span>
+  <button class="btn" data-copy-as-prompt>Copy as prompt</button>
+</footer>
+
+</article>
+</body>
+</html>
